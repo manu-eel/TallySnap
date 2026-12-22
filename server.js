@@ -4,7 +4,7 @@ const path = require('path');
 const PROMPT = require('./prompt');
 
 const { GEMINI_API_KEY, ACCESS_CODE } = process.env;
-const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash lite';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const LIMIT = Number(process.env.DAILY_LIMIT) || 50;
 let day = '', used = 0;
 
