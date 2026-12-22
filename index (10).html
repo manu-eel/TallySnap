@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TallySnap: ledger photos to Excel</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,900&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.5 Karla,system-ui,sans-serif;background:#0f3d2e;color:#fdfaf0}
+main{max-width:1100px;margin:auto;padding:32px 20px;display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));align-items:start}
+h1{font:900 clamp(2.6rem,6vw,4.4rem)/1 Fraunces,Georgia,serif;margin:0 0 16px;color:#ffd84d}
+#drop{display:block;border:3px dashed #ffd84d;border-radius:18px;padding:28px;text-align:center;margin:20px 0 12px;cursor:pointer}
+#drop.over,#drop:hover{background:#17533f}
+#drop b{display:block;font:600 1.5rem Fraunces,Georgia,serif}
+input{font:inherit;max-width:100%}#code{padding:11px;border:0;border-radius:8px}
+button{font:700 1rem Karla,sans-serif;padding:11px 18px;margin:4px 6px 4px 0;border:0;border-radius:8px;background:#ffd84d;color:#14281d;box-shadow:0 4px #b8901a;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 1px #b8901a}button:disabled{opacity:.45}
+:focus-visible{outline:3px solid #5cc8ff}
+#paper{background:#fffdf4 repeating-linear-gradient(transparent 0 33px,#cfe0ee 33px 34px);color:#14281d;border-radius:6px;padding:20px 20px 28px 44px;box-shadow:12px 14px 0 #08261c;position:relative;transform:rotate(.6deg);min-height:360px}
+#paper::before{content:"";position:absolute;inset:0 auto 0 30px;border-left:3px double #e0605a}
+h2{font:600 1.5rem Fraunces,Georgia,serif;margin:8px 0}
+.wrap{overflow-x:auto}img{max-width:100%;max-height:320px}img:not([src]),img[src=""]{display:none}
+table{border-collapse:collapse;width:100%}
+th{border-bottom:3px solid #14281d;text-align:left}th,td{padding:8px;min-width:80px}td{border:1px solid #b9cbbd}
+.unsure{background:#ffe566}.bad{background:#ff9d8f;animation:wiggle .5s 2}
+@keyframes wiggle{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+#score{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-weight:700}#score[hidden]{display:none}
+#stamp{font:900 1.8rem Fraunces,Georgia,serif;color:#c4382f;border:5px double;padding:4px 16px;transform:rotate(-9deg);margin-left:auto}
+#stamp.ok{color:#14804a;animation:thump .4s ease-in}
+@keyframes thump{from{transform:scale(3) rotate(-25deg);opacity:0}}
+.coin{position:fixed;top:-30px;font-size:24px;pointer-events:none;animation:fall 1.8s ease-in forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(540deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}.coin{display:none}}
+</style>
+</head>
+<body>
+<main>
+<section>
+<h1>TallySnap</h1>
+<h2>Catch the mistake before it costs you.</h2>
+<p>Snap a paper ledger, clear the flags and earn your stamp. Try it now: the sample has one wrong total. Red means a total doesn’t add up. Yellow means hard to read, so fix it or press Enter if it’s right.</p>
+<label id="drop"><b>📸 Drop your ledger photo here</b>or choose a PNG, JPG or WebP<br><br><input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<button id="read">Read my ledger</button>
+<button id="save" disabled>Download Excel</button>
+<button id="demo">Reset sample</button>
+<p id="status" role="status"></p>
+<p><small>This is a public demo using Google’s Gemini API. Upload made-up records only, never real financial or personal details.</small></p>
+</section>
+<section id="paper">
+<div id="score" hidden><span id="left"></span><button id="next">Show next flag</button><span id="stamp" role="status"></span></div>
+<img id="preview" alt="Your uploaded ledger">
+<div id="out"></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let result;
+const api = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Request failed (' + r.status + ')');
+  return r;
+};
+const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text; parent.append(e); return e; };
+function check() {
+  result.sheets.forEach(s => s.rows.forEach((row, r) => s.columns.forEach((c, i) => {
+    let bad = false;
+    if (c.type === 'number' && row.sumRows?.length && typeof row.cells[i] === 'number') {
+      const sum = row.sumRows.reduce((a, x) => a + (Number(s.rows[x]?.cells[i]) || 0), 0);
+      bad = Math.abs(sum - row.cells[i]) >= 0.005;
+    }
+    row.td[i].classList.toggle('bad', bad);
+  })));
+  const n = document.querySelectorAll('td.bad, td.unsure').length;
+  const totals = result.sheets.some(s => s.rows.some(r => r.sumRows?.length));
+  $('score').hidden = false;
+  $('left').textContent = n ? n + (n > 1 ? ' flags' : ' flag') + ' to clear' : 'No flags left. Give it one last look.';
+  $('next').hidden = !n;
+  const text = n ? 'Not yet' : totals ? 'Totals agree' : 'Reviewed';
+  if ($('stamp').textContent !== text) { $('stamp').textContent = text; $('stamp').className = n ? '' : 'ok'; if (!n) celebrate(); }
+}
+$('next').onclick = () => {
+  const flags = [...document.querySelectorAll('td.bad, td.unsure')];
+  const td = flags[(flags.indexOf(document.activeElement) + 1) % flags.length];
+  td.focus(); td.scrollIntoView({ block: 'center' });
+};
+$('demo').onclick = () => {
+  const row = (name, amount, extra) => ({ cells: [name, amount], sumRows: [], unsure: [], ...extra });
+  result = { sheets: [{ title: 'Corner Shop, weekly sales', subtitle: 'Made-up figures. One total is wrong: find it.',
+    columns: [{ name: 'Item', type: 'text' }, { name: 'Amount', type: 'number' }],
+    rows: [row('Bread', 1250), row('Milk', 980), row('Sugar', 2100, { unsure: [1] }), row('Total', 4430, { sumRows: [0, 1, 2] })] }] };
+  $('preview').src = ''; show(); $('save').disabled = false;
+  $('status').textContent = 'Sample loaded.';
+};
+function show() {
+  $('out').textContent = '';
+  result.sheets.forEach(s => {
+    el('h2', s.title || 'Table', $('out'));
+    el('p', s.subtitle || '', $('out'));
+    const wrap = el('div', '', $('out')); wrap.className = 'wrap';
+    const table = el('table', '', wrap);
+    const head = el('tr', '', table);
+    s.columns.forEach(c => el('th', c.group ? c.group + ': ' + c.name : c.name, head));
+    s.rows.forEach(row => {
+      const tr = el('tr', '', table);
+      row.td = s.columns.map((c, i) => {
+        const td = el('td', row.cells[i] ?? '', tr);
+        td.contentEditable = true;
+        if (row.unsure?.includes(i)) td.className = 'unsure';
+        td.onkeydown = e => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          row.unsure = (row.unsure || []).filter(x => x !== i);
+          td.classList.remove('unsure'); check();
+        };
+        td.oninput = () => {
+          const t = td.textContent.trim();
+          const n = Number(t.replace(/,/g, '').replace(/^\((.*)\)$/, '-$1'));
+          row.cells[i] = c.type === 'number' && t && !isNaN(n) ? n : t || null;
+          td.classList.remove('unsure');
+          check();
+        };
+        return td;
+      });
+    });
+  });
+  check();
+}
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  $('preview').src = f ? URL.createObjectURL(f) : '';
+  $('out').textContent = ''; $('save').disabled = true; $('score').hidden = true;
+};
+$('read').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return $('status').textContent = 'Choose an image first.';
+  if (f.size > 8e6) return $('status').textContent = 'Use an image under 8 MB.';
+  $('read').disabled = $('file').disabled = true; $('score').hidden = true; $('out').textContent = ''; $('save').disabled = true; $('status').textContent = 'Reading…';
+  try {
+    const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(f); });
+    result = await (await api('/api/read', { data: url.split(',')[1], mimeType: f.type })).json();
+    show(); $('save').disabled = false; $('status').textContent = 'Compare every figure with your image.';
+  } catch (e) { $('status').textContent = e.message; }
+  $('read').disabled = $('file').disabled = false;
+};
+$('save').onclick = async () => {
+  try {
+    const sheets = result.sheets.map(s => ({ ...s, rows: s.rows.map(({ td, ...r }) => r) }));
+    const blob = await (await api('/api/excel', { sheets })).blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'ledger.xlsx'; a.click();
+  } catch (e) { $('status').textContent = e.message; }
+};
+const drop = $('drop');
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => {
+  e.preventDefault(); drop.classList.remove('over');
+  if ($('file').disabled) return;
+  $('file').files = e.dataTransfer.files; $('file').onchange();
+};
+function celebrate() {
+  for (let i = 0; i < 30; i++) {
+    const c = el('span', '🪙', document.body);
+    c.className = 'coin'; c.style.left = Math.random() * 95 + 'vw'; c.style.animationDelay = Math.random() * .6 + 's';
+    setTimeout(() => c.remove(), 2600);
+  }
+}
+$('demo').onclick();
+</script>
+</body>
+</html>
