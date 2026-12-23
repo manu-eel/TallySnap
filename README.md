@@ -1,7 +1,8 @@
 # TallySnap
 
 **Catch the mistake before it costs you.** TallySnap turns a photo of a balance sheet or ledger into a formatted Excel workbook, with a review step before you download.
-
+Live demo: https://tallysnap.onrender.com/
+![TallySnap](screenshot4.png)
 ## Features
 - Reads PNG, JPG and WebP images with Google Gemini
 - Optional instructions for the columns you want
